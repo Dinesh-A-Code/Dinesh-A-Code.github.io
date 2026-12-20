@@ -263,12 +263,13 @@
 
     const playBtn = screen.querySelector('.tv-play');
     const soundBtn = screen.querySelector('.tv-sound');
-    const START_RATIO = 0.5; // screen must be at least half visible to start
-    const STOP_RATIO = 0.25; // below this the viewer has scrolled away
+    const START_RATIO = 0.75; // screen must be clearly on view to start or resume
+    const PAUSE_RATIO = 0.35; // below this the viewer has scrolled away: pause
 
-    let attempted = false; // the single automatic start has been used
-    let started = false;   // playback is running or pending
-    let finished = false;  // played through or scrolled away: never starts again
+    let attempted = false;   // the single automatic start has been used
+    let started = false;     // playback is running or pending
+    let scrollPaused = false; // paused because the screen left view; resumes on return
+    let finished = false;    // played through once: never starts again this page load
     let inView = !('IntersectionObserver' in window);
     let viewObserver = null;
     let readyObserver = null;
@@ -306,6 +307,7 @@
     function start() {
       if (finished) return;
       started = true;
+      scrollPaused = false;
       if (playBtn) playBtn.hidden = true;
       const attempt = video.play();
       if (attempt && typeof attempt.catch === 'function') {
@@ -345,9 +347,12 @@
     video.addEventListener('ended', finish);
     video.addEventListener('error', finish);
     video.addEventListener('pause', () => {
-      // Paused by the browser mid-clip (e.g. power saving): offer to resume.
       if (finished || video.ended) return;
       started = false;
+      // Paused by us because the screen scrolled out of view: keep the
+      // current frame and resume automatically when it comes back.
+      if (scrollPaused) return;
+      // Paused by the browser mid-clip (e.g. power saving): offer to resume.
       showCover();
       offerPlay();
     });
@@ -369,12 +374,17 @@
       viewObserver = new IntersectionObserver((entries) => {
         const ratio = entries[entries.length - 1].intersectionRatio;
         inView = ratio >= START_RATIO;
-        if (started && ratio < STOP_RATIO) {
-          finish();
+        if (started && ratio < PAUSE_RATIO) {
+          // Scrolled away mid-clip: pause rather than end, so the viewer
+          // still gets to see the whole video once.
+          scrollPaused = true;
+          video.pause();
+        } else if (inView && scrollPaused) {
+          start();
         } else {
           autoStart();
         }
-      }, { threshold: [0, STOP_RATIO, START_RATIO] });
+      }, { threshold: [0, PAUSE_RATIO, START_RATIO] });
       viewObserver.observe(screen);
     }
 
